@@ -1,0 +1,42 @@
+# Local Python environments and generated files
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# Credentials and local configuration
+.env
+.env.*
+*.pem
+*.key
+credentials*
+secrets*
+
+# Private booking state, diagnostic captures and logs
+*.json
+*.jsonl
+*.log
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.har
+*.zip
+archive/
+diagnostics/
+ocr-diagnostics/
+tra-ticket-helper/
+playwright-report/
+test-results/
+
+# Editor and desktop metadata
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

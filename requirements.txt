@@ -1,0 +1,2 @@
+# Version used in the verified local environment (Python >= 3.10).
+playwright==1.63.0
