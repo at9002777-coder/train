@@ -307,8 +307,9 @@ def main():
     booking_base = state_root() / (date.strftime('%Y%m%d') + f'-{ORIGIN[0]}-{destination_code}.json')
     try:
         from playwright.sync_api import sync_playwright
-    except ImportError:
-        ap.error('請先執行 python -m pip install playwright')
+    except ImportError as e:
+        # Show the real cause: an installed package can still fail to load (e.g. a missing Windows DLL).
+        ap.error(f'無法載入 playwright：{e}\n若尚未安裝，請執行 python -m pip install -r ../requirements.txt')
     try:
         lock = single_instance()
     except (RuntimeError, OSError, ImportError) as e:
