@@ -153,7 +153,7 @@ class FakePage:
         self.clock[0] += milliseconds / 1000
         if self.clock[0] > 100: raise AssertionError('The offline workflow did not terminate')
         if self.stage == 'success':
-            receipts = [json.loads(p.read_text()) for p in (self.directory / 'tra-ticket-helper').glob('*.json')]
+            receipts = [json.loads(p.read_text(encoding='utf-8')) for p in (self.directory / 'tra-ticket-helper').glob('*.json')]
             if sum(x.get('ui_stage') == 'complete' for x in receipts) >= self.target_total: self.closed = True
         elif self.stage in ('limited', 'failed', 'blocked', 'verification_rejected') or self.scenario == 'captcha_booking_refused' and self.captcha_visible:
             if self.pending_since is None: self.pending_since = self.clock[0]
@@ -205,10 +205,10 @@ class WorkflowTests(unittest.TestCase):
                  contextlib.redirect_stdout(io.StringIO()):
                 app.main()
             files = list((directory / 'tra-ticket-helper').glob('*.json'))
-            saved = json.loads(files[0].read_text()) if files else None
-            self.last_saved = [json.loads(path.read_text()) for path in files]
+            saved = json.loads(files[0].read_text(encoding='utf-8')) if files else None
+            self.last_saved = [json.loads(path.read_text(encoding='utf-8')) for path in files]
             self.last_filenames = [path.name for path in files]
-            self.last_archived = [json.loads(path.read_text()) for path in directory.rglob('archive/*.json')]
+            self.last_archived = [json.loads(path.read_text(encoding='utf-8')) for path in directory.rglob('archive/*.json')]
             self.last_page, self.last_ocr = page, client
             return page.requests, saved, notice.call_args_list
 

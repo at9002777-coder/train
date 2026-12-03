@@ -13,8 +13,8 @@
 | Arch Linux 桌面 | 已實測；可使用系統 Chromium 或 Playwright Chromium。實測 Python 3.14.6、Playwright 1.63.0 |
 | Ubuntu／Debian 桌面 | 提供 Playwright 瀏覽器及系統依賴安裝方式；本專案尚未在這些系統實測 |
 | macOS | 原程式使用 Unix 檔案鎖，具備相應介面；可嘗試 Playwright Chromium，但本專案尚未實測 |
-| Windows 原生 Python | **目前不相容**：程式使用 `fcntl`、`os.getuid()` 等 Unix 介面 |
-| Windows WSL2 | 可在具 GUI 支援的 Linux 環境嘗試下方 Ubuntu 流程；尚未實測，純文字 WSL 環境不足以顯示訂票視窗 |
+| Windows 10／11 原生 Python | 已加入支援（檔案鎖改用 `msvcrt`、紀錄改存 `%LOCALAPPDATA%`、補 `tzdata`）；自動測試在 Linux 執行，**尚未在 Windows 實機完整訂票** |
+| Windows WSL2 | 建議改用上列原生 Windows 方式；WSL 需 GUI 支援才能顯示訂票視窗 |
 | 無桌面的伺服器／容器 | 不是現成支援的使用方式；腳本固定開啟可見瀏覽器，也可能需要本人操作驗證 |
 
 Playwright 的系統支援範圍不等於本腳本已完成跨平台驗證。瀏覽器版本與系統需求請參考 [官方安裝文件](https://playwright.dev/python/docs/intro#system-requirements)；瀏覽器下載和 Linux 依賴指令見 [官方瀏覽器文件](https://playwright.dev/python/docs/browsers)。
@@ -75,6 +75,29 @@ python -m playwright install chromium
 ```
 
 macOS 的安裝指令供嘗試使用；目前沒有完整訂票實測紀錄。
+
+### Windows 10／11
+
+1. 從 [python.org](https://www.python.org/downloads/windows/) 安裝 Python 3.10 以上，安裝時勾選「Add python.exe to PATH」。
+2. 解壓縮專案後，在 `train-main\tra_helper` 資料夾開啟 PowerShell（資料夾空白處 Shift＋右鍵 →「在這裡開啟 PowerShell 視窗」）。
+3. 依序執行：
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r ..\requirements.txt
+python -m playwright install chromium
+```
+
+若 `Activate.ps1` 出現「已停用指令碼執行」，先執行一次 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` 再啟用；或改用命令提示字元（cmd）執行 `.venv\Scripts\activate.bat`。
+
+Windows 沒有預設的 `chromium` 指令，程式會自動改用 Playwright 下載的 Chromium；已安裝 Chrome 也可加 `--channel chrome`。PowerShell 的換行符號是反引號 `` ` ``，不是 `\`，建議把下方範例參數寫成同一行：
+
+```powershell
+python tra_helper.py --date 2026/09/28 --destination 台北 --start 10:00 --end 18:00 --target-tickets 5 --interval 10 --captcha-ocr
+```
+
+預先設定 API key：`$env:OPENROUTER_API_KEY = "..."`（只在該視窗有效）。Windows 沒有桌面通知，完成訂位時只在終端顯示並發出提示音。
 
 ## 執行
 
@@ -142,7 +165,7 @@ python tra_helper.py --date 2026/09/28 --destination 台北 --start 10:00 --end 
 
 ## 訂位紀錄與續跑
 
-紀錄放在 `$XDG_STATE_HOME/tra-ticket-helper`；未設定時為 `~/.local/state/tra-ticket-helper`，不在 Git 倉庫內。
+紀錄放在 `$XDG_STATE_HOME/tra-ticket-helper`；未設定時，Linux／macOS 為 `~/.local/state/tra-ticket-helper`，Windows 為 `%LOCALAPPDATA%\tra-ticket-helper`（通常是 `C:\Users\使用者名稱\AppData\Local\tra-ticket-helper`），不在 Git 倉庫內。
 
 - 台北：`YYYYMMDD-3360-1000.json`，第二張起加上 `-order-2.json`、`-order-3.json` 等。
 - 新竹：`YYYYMMDD-3360-1210.json`，後續張數同樣各自保存。
@@ -166,7 +189,8 @@ API key 與身分證不寫進程式或訂位紀錄。正常執行不保存驗證
 - **找不到 Chromium 執行檔**：確認 venv 已啟用，執行 `python -m playwright install chromium`，再用 `--browser ''` 指定 Playwright 版本。
 - **缺少 Linux 系統函式庫**：在 Playwright 支援的 Debian／Ubuntu 執行 `python -m playwright install --with-deps chromium`；Arch 使用系統套件安裝 Chromium。
 - **視窗開不起來**：確認有桌面／GUI、DISPLAY 或 Wayland 環境。這個版本沒有無頭搶票模式。
-- **Windows 出現 `fcntl` 或 `getuid` 錯誤**：原生 Windows 目前不相容，請改用 Linux；具 GUI 的 WSL2 可嘗試但未實測。
+- **Windows 出現 `fcntl` 或 `getuid` 錯誤**：代表仍在使用舊版程式，請改用已加入 Windows 支援的版本。
+- **Windows 出現 `No time zone found with key Asia/Taipei`**：重新執行 `python -m pip install -r ..\requirements.txt` 安裝 `tzdata`。
 - **顯示已有訂位紀錄**：先查官網訂票紀錄，核對是否已成功、已取消，或票種流程未完成。
 - **`ERR_BLOCKED_BY_CLIENT`**：可能是本程式因限流、防重複或停止條件攔截請求，請查看終端原因，不代表台鐵網站必然故障。
 - **一般瀏覽器不出驗證，腳本卻出現**：腳本另開新的瀏覽器工作階段；網站的背景驗證可能作出不同判定，仍需完成當頁驗證。
@@ -181,7 +205,7 @@ python -m playwright install chromium
 python -m unittest discover -p 'test_*.py' -v
 ```
 
-測試使用本機頁面或假瀏覽器，不呼叫真實 LLM API，也不建立真實訂位。這個版本共 44 項測試，涵蓋限流、驗證碼、防重複、不同目的地、累計五張及票種流程。
+測試使用本機頁面或假瀏覽器，不呼叫真實 LLM API，也不建立真實訂位。這個版本共 47 項測試，涵蓋跨平台檔案鎖與紀錄路徑、限流、驗證碼、防重複、不同目的地、累計五張及票種流程。
 
 | 檔案 | 內容 |
 |---|---|

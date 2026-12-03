@@ -8,6 +8,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -157,14 +158,14 @@ def save_booking_state(path, payload, exclusive=False):
     data = json.dumps(payload, ensure_ascii=False, indent=2)
     if exclusive:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, 'w') as f:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
     else:
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.booking-')
         try:
-            with os.fdopen(fd, 'w') as f:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
                 f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
@@ -178,7 +179,7 @@ def booking_progress(base, target):
     paths = ([base] if base.exists() else []) + sorted(base.parent.glob(base.stem + '-order-*.json'))
     codes = set()
     for path in paths:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding='utf-8'))
         if (data.get('status') != 'booked' or data.get('ui_stage') != 'complete'
                 or data.get('quantity') != 1 or not data.get('booking_code')):
             raise RuntimeError(f'有尚未確認完成的訂位，請先查官網紀錄：{path}')
@@ -221,15 +222,32 @@ def notify(message):
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def state_root():
+    """Per-user private state directory; XDG_STATE_HOME wins on every platform."""
+    if os.environ.get('XDG_STATE_HOME'):
+        base = Path(os.environ['XDG_STATE_HOME'])
+    elif sys.platform == 'win32':
+        base = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local')
+    else:
+        base = Path.home() / '.local/state'
+    return base / 'tra-ticket-helper'
+
+
 def single_instance():
-    # Arch/Linux: flock is released automatically even after crashes.
-    import fcntl
-    path = Path(tempfile.gettempdir()) / f'tra-poller-{os.getuid()}.lock'
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    # The OS releases both lock kinds automatically when the process exits, even after crashes.
+    user = os.getuid() if hasattr(os, 'getuid') else re.sub(r'[^0-9A-Za-z_-]', '_', getpass.getuser())
+    path = Path(tempfile.gettempdir()) / f'tra-poller-{user}.lock'
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
     handle = os.fdopen(fd, 'r+')
     try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        if sys.platform == 'win32':
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, PermissionError):  # Windows reports a held lock as EACCES
         handle.close()
         raise RuntimeError('已有一份助手在執行，請先關閉它。')
     return handle
@@ -282,10 +300,9 @@ def main():
     deadline = datetime.combine(date, end, ZoneInfo('Asia/Taipei'))
     if datetime.now(ZoneInfo('Asia/Taipei')) >= deadline:
         ap.error('乘車時段已過期')
-    state_root = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'tra-ticket-helper'
     destination_code, destination_name = DESTINATIONS[args.destination]
     route_name = f'彰化→{destination_name}'
-    booking_base = state_root / (date.strftime('%Y%m%d') + f'-3360-{destination_code}.json')
+    booking_base = state_root() / (date.strftime('%Y%m%d') + f'-3360-{destination_code}.json')
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:

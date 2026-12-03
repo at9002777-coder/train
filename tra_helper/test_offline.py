@@ -2,7 +2,10 @@
 import unittest
 import tempfile
 import json
+import os
 from pathlib import Path
+from unittest.mock import patch
+import tra_helper
 from tra_helper import QueryGate, is_no_seat, set_choice, candidate_from_cells, success_code, save_booking_state, is_confirmed_booking_sold_out, booking_progress, matches_journey
 
 
@@ -67,9 +70,9 @@ class PollingTests(unittest.TestCase):
             save_booking_state(path, {'status': 'pending'}, exclusive=True)
             with self.assertRaises(FileExistsError):
                 save_booking_state(path, {'status': 'pending'}, exclusive=True)
-            self.assertEqual(json.loads(path.read_text())['status'], 'pending')
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['status'], 'pending')
             save_booking_state(path, {'status': 'booked', 'booking_code': '1234567'})
-            self.assertEqual(json.loads(path.read_text())['booking_code'], '1234567')
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['booking_code'], '1234567')
 
     def test_attempt_limit(self):
         gate = QueryGate(120, 2)
@@ -118,6 +121,33 @@ class PollingTests(unittest.TestCase):
         self.assertTrue(is_no_seat(learned, learned))
         self.assertFalse(is_no_seat(learned + '；請輸入驗證碼', learned))
         self.assertFalse(is_no_seat('新狀態', learned))
+
+
+class PlatformTests(unittest.TestCase):
+    def test_state_root_per_platform(self):
+        with patch.dict(os.environ, {'XDG_STATE_HOME': '/x/state'}):
+            self.assertEqual(tra_helper.state_root(), Path('/x/state/tra-ticket-helper'))
+        env = {k: v for k, v in os.environ.items() if k != 'XDG_STATE_HOME'}
+        env['LOCALAPPDATA'] = 'C:/Users/u/AppData/Local'
+        with patch.dict(os.environ, env, clear=True), patch.object(tra_helper.sys, 'platform', 'win32'):
+            self.assertEqual(tra_helper.state_root(), Path('C:/Users/u/AppData/Local/tra-ticket-helper'))
+        with patch.dict(os.environ, env, clear=True), patch.object(tra_helper.sys, 'platform', 'linux'):
+            self.assertEqual(tra_helper.state_root(), Path.home() / '.local/state/tra-ticket-helper')
+
+    def test_single_instance_blocks_second_copy(self):
+        first = tra_helper.single_instance()
+        try:
+            with self.assertRaises(RuntimeError):
+                tra_helper.single_instance()
+        finally:
+            first.close()
+        tra_helper.single_instance().close()
+
+    def test_booking_state_is_utf8(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'r.json'
+            save_booking_state(path, {'route': '彰化→臺北'})
+            self.assertIn('彰化→臺北'.encode('utf-8'), path.read_bytes())
 
 
 if __name__ == '__main__':
