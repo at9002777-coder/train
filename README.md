@@ -2,7 +2,7 @@
 
 用 Python 和 Chromium 操作台鐵官網，定時查詢符合條件的直達車，每次訂一張全票，累計達到目標後停止。取得訂票代碼後會完成「全票 → 車站窗口／超商付款方式 → 最終未付款頁」，**不自動付款或取消車票**。
 
-目前出發站固定為 **彰化**，目的地可選 **新竹、台北**；可設定日期、出發時段、車種與累計張數。支援選用 OpenRouter 圖片驗證碼辨識，互動式驗證或結果不明時暫停。
+目前出發站固定為 **員林**（站碼 3390），抵達站固定為 **板橋**（站碼 1020）；可設定日期、出發時段、車種與累計張數（**最多 2 張**）。支援選用 OpenRouter 圖片驗證碼辨識，互動式驗證或結果不明時暫停。
 
 ## 環境與相容性
 
@@ -94,7 +94,7 @@ python -m playwright install chromium
 Windows 沒有預設的 `chromium` 指令，程式會自動改用 Playwright 下載的 Chromium；已安裝 Chrome 也可加 `--channel chrome`。PowerShell 的換行符號是反引號 `` ` ``，不是 `\`，建議把下方範例參數寫成同一行：
 
 ```powershell
-python tra_helper.py --date 2026/09/28 --destination 台北 --start 10:00 --end 18:00 --target-tickets 5 --interval 10 --captcha-ocr
+python tra_helper.py --date 2026/09/28 --start 10:00 --end 18:00 --target-tickets 2 --interval 10 --captcha-ocr
 ```
 
 預先設定 API key：`$env:OPENROUTER_API_KEY = "..."`（只在該視窗有效）。Windows 沒有桌面通知，完成訂位時只在終端顯示並發出提示音。
@@ -103,14 +103,13 @@ python tra_helper.py --date 2026/09/28 --destination 台北 --start 10:00 --end 
 
 以下指令都在 `train/tra_helper` 目錄、啟用 venv 後執行。**日期請改成實際乘車日期**；範例保留此次使用的 2026/09/28，過期後不可直接照抄。執行會產生真實訂位。
 
-彰化到台北，10:00～18:00 出發，最多累計五張，啟用圖片驗證碼辨識：
+員林到板橋，10:00～18:00 出發，最多累計兩張，啟用圖片驗證碼辨識：
 
 ```bash
 python tra_helper.py \
   --date 2026/09/28 \
-  --destination 台北 \
   --start 10:00 --end 18:00 \
-  --target-tickets 5 \
+  --target-tickets 2 \
   --interval 10 \
   --captcha-ocr
 ```
@@ -122,19 +121,19 @@ python tra_helper.py \
 只查票、不自動選車訂位：
 
 ```bash
-python tra_helper.py --date 2026/09/28 --destination 台北 --start 10:00 --end 18:00 --no-auto-book
+python tra_helper.py --date 2026/09/28 --start 10:00 --end 18:00 --no-auto-book
 ```
 
-只想訂一張，將 `--target-tickets 5` 改成 `--target-tickets 1`。改去新竹，使用 `--destination 新竹`。
+只想訂一張，將 `--target-tickets 2` 改成 `--target-tickets 1`。
 
 ### 常用參數
 
 | 參數 | 說明／預設值 |
 |---|---|
 | `--date YYYY/MM/DD` | 乘車日；程式內建舊預設 `2026/09/28`，請每次明確指定 |
-| `--destination 台北` | 可選 `台北`、`新竹`；預設新竹，出發站固定彰化 |
+| `--destination 板橋` | 目前只有 `板橋`，可省略；出發站固定員林 |
 | `--start HH:MM --end HH:MM` | 出發時段；整點或半點，結束必須晚於開始；預設 10:00～16:00 |
-| `--target-tickets N` | 同日期路線累計 1～5 張，預設 1；包含本機已保存的完成訂位 |
+| `--target-tickets N` | 同日期路線累計 1～2 張，預設 1；包含本機已保存的完成訂位，超過 2 會直接拒絕執行 |
 | `--interval N` | 查詢 POST 最小間隔秒數，最低及預設 10；頁面耗時可能使間隔更長 |
 | `--max-attempts N` | 查詢次數上限；預設 0 代表不設次數上限，仍受停止條件限制 |
 | `--no-auto-book` | 只自動查詢；預設會自動選車、訂位 |
@@ -167,11 +166,11 @@ python tra_helper.py --date 2026/09/28 --destination 台北 --start 10:00 --end 
 
 紀錄放在 `$XDG_STATE_HOME/tra-ticket-helper`；未設定時，Linux／macOS 為 `~/.local/state/tra-ticket-helper`，Windows 為 `%LOCALAPPDATA%\tra-ticket-helper`（通常是 `C:\Users\使用者名稱\AppData\Local\tra-ticket-helper`），不在 Git 倉庫內。
 
-- 台北：`YYYYMMDD-3360-1000.json`，第二張起加上 `-order-2.json`、`-order-3.json` 等。
-- 新竹：`YYYYMMDD-3360-1210.json`，後續張數同樣各自保存。
+- 員林→板橋：`YYYYMMDD-3390-1020.json`，第二張為 `YYYYMMDD-3390-1020-order-2.json`。
+- 舊版彰化出發的紀錄（`-3360-` 開頭）不會被計入，也不會被覆寫。
 - `pending` 代表已準備送出／送出但結果未確認；不可當作成功或失敗。
 - `booked` 代表已取得訂票代碼；`ui_stage: complete` 才代表票種與未付款最終頁確認完成。
-- `--target-tickets 5` 是包含既有完成紀錄在內的 **總共五張**，不是每次啟動多訂五張；不同目的地分開計算。
+- `--target-tickets 2` 是包含既有完成紀錄在內的 **總共兩張**，不是每次啟動多訂兩張。
 - 每次訂一張，可重複同班車，不保證相鄰座位或同車廂。選車以當頁最早符合時段的直達一般座為準。
 - 有未確認結果或未完成票種的紀錄會阻止續跑。先到官網查明結果；不要直接刪除紀錄重訂。
 - 自行取消車票後，本機紀錄不會自動同步，也不會自動補訂。確認已取消後，才手動封存對應紀錄。
@@ -205,7 +204,7 @@ python -m playwright install chromium
 python -m unittest discover -p 'test_*.py' -v
 ```
 
-測試使用本機頁面或假瀏覽器，不呼叫真實 LLM API，也不建立真實訂位。這個版本共 47 項測試，涵蓋跨平台檔案鎖與紀錄路徑、限流、驗證碼、防重複、不同目的地、累計五張及票種流程。
+測試使用本機頁面或假瀏覽器，不呼叫真實 LLM API，也不建立真實訂位。這個版本共 48 項測試，涵蓋跨平台檔案鎖與紀錄路徑、限流、驗證碼、防重複、員林→板橋路線、累計兩張上限及票種流程。
 
 | 檔案 | 內容 |
 |---|---|

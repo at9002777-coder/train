@@ -53,7 +53,7 @@ class FakeLocator:
         return []
     def inner_text(self):
         if self.page.stage == 'success': return f'訂票成功！ 訂票代碼 {1234566 + self.page.book_count}'
-        return f'2099/09/28 彰化 到 {self.page.destination} 票數 X 1 10:00 ~ 18:00 出發'
+        return f'2099/09/28 {app.ORIGIN[1]} 到 {self.page.destination} 票數 X 1 10:00 ~ 18:00 出發'
     def click(self, **kwargs):
         if self.selector == '#queryForm input[type="submit"]':
             if self.page.scenario == 'captcha_query_modal':
@@ -82,7 +82,7 @@ class FakePage:
         self.callbacks = {}
         self.checked = {}
         self.fields = {}
-        self.destination = '新竹'
+        self.destination = '板橋'
         self.requests = []
         self.query_count = 0
         self.book_count = 0
@@ -162,7 +162,7 @@ class FakePage:
 
 
 class WorkflowTests(unittest.TestCase):
-    def run_scenario(self, scenario, captcha=False, target=1, existing=0, destination='新竹', end='16:00'):
+    def run_scenario(self, scenario, captcha=False, target=1, existing=0, destination='板橋', end='16:00'):
         with tempfile.TemporaryDirectory() as temp:
             directory, clock = Path(temp), [0.0]
             page = FakePage(clock, directory, scenario)
@@ -170,7 +170,7 @@ class WorkflowTests(unittest.TestCase):
             page.expected_bookings = target - existing
             page.target_total = target
             for i in range(existing):
-                base = directory / 'tra-ticket-helper' / '20990928-3360-1210.json'
+                base = directory / 'tra-ticket-helper' / '20990928-3390-1020.json'
                 path = base if i == 0 else base.with_name(f'{base.stem}-order-{i+1}.json')
                 app.save_booking_state(path, {'status': 'booked', 'ui_stage': 'complete', 'quantity': 1,
                                               'booking_code': str(7654321 + i)})
@@ -212,30 +212,36 @@ class WorkflowTests(unittest.TestCase):
             self.last_page, self.last_ocr = page, client
             return page.requests, saved, notice.call_args_list
 
-    def test_taipei_route_and_extended_window_are_used_for_five_tickets(self):
-        requests, _, _ = self.run_scenario('success', target=5, destination='台北', end='18:00')
-        self.assertEqual(sum(path == app.BOOK_PATH for path, _ in requests), 5)
-        self.assertEqual(self.last_page.fields['#endStation1'], '1000-臺北')
+    def test_yuanlin_banqiao_route_and_extended_window_are_used_for_two_tickets(self):
+        requests, _, _ = self.run_scenario('success', target=2, end='18:00')
+        self.assertEqual(sum(path == app.BOOK_PATH for path, _ in requests), 2)
+        self.assertEqual(self.last_page.fields['#startStation1'], '3390-員林')
+        self.assertEqual(self.last_page.fields['#endStation1'], '1020-板橋')
         self.assertEqual(self.last_page.fields['#endTime1'], '18:00')
-        self.assertTrue(all(x['route'] == '彰化→臺北' for x in self.last_saved))
-        self.assertTrue(all('-3360-1000' in name for name in self.last_filenames))
+        self.assertTrue(all(x['route'] == '員林→板橋' for x in self.last_saved))
+        self.assertTrue(all('-3390-1020' in name for name in self.last_filenames))
 
-    def test_five_tickets_persist_separately_and_stop_exactly_at_target(self):
-        requests, _, _ = self.run_scenario('success', target=5)
-        self.assertEqual(sum(path == app.BOOK_PATH for path, _ in requests), 5)
-        self.assertEqual(len(self.last_saved), 5)
-        self.assertEqual(len({x['booking_code'] for x in self.last_saved}), 5)
+    def test_more_than_two_tickets_is_rejected(self):
+        with patch.object(sys, 'argv', ['tra_helper.py', '--date', '2099/09/28', '--target-tickets', '3']), \
+             patch('sys.stderr'), self.assertRaises(SystemExit):
+            app.main()
+
+    def test_two_tickets_persist_separately_and_stop_exactly_at_target(self):
+        requests, _, _ = self.run_scenario('success', target=2)
+        self.assertEqual(sum(path == app.BOOK_PATH for path, _ in requests), 2)
+        self.assertEqual(len(self.last_saved), 2)
+        self.assertEqual(len({x['booking_code'] for x in self.last_saved}), 2)
         self.assertTrue(all(x['ui_stage'] == 'complete' for x in self.last_saved))
         queries = [at for path, at in requests if path == app.SEARCH_PATH]
         self.assertTrue(all(b-a >= 10 for a,b in zip(queries, queries[1:])))
 
     def test_resume_counts_existing_tickets_toward_total(self):
-        requests, _, _ = self.run_scenario('success', target=5, existing=2)
-        self.assertEqual(sum(path == app.BOOK_PATH for path, _ in requests), 3)
-        self.assertEqual(len(self.last_saved), 5)
+        requests, _, _ = self.run_scenario('success', target=2, existing=1)
+        self.assertEqual(sum(path == app.BOOK_PATH for path, _ in requests), 1)
+        self.assertEqual(len(self.last_saved), 2)
 
-    def test_unknown_second_booking_stops_five_ticket_run(self):
-        requests, _, _ = self.run_scenario('second_booking_failure', target=5)
+    def test_unknown_second_booking_stops_two_ticket_run(self):
+        requests, _, _ = self.run_scenario('second_booking_failure', target=2)
         self.assertEqual(sum(path == app.BOOK_PATH for path, _ in requests), 2)
         self.assertEqual(sorted(x['status'] for x in self.last_saved), ['booked', 'pending'])
 

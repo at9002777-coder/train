@@ -10,15 +10,15 @@ from tra_helper import QueryGate, is_no_seat, set_choice, candidate_from_cells, 
 
 
 class PollingTests(unittest.TestCase):
-    def test_destination_check_rejects_old_route_and_accepts_taipei_spelling(self):
-        for name in ('台北', '臺北'):
-            self.assertTrue(matches_journey(f'2026/09/28 彰化 到 {name} 票數 X 1', '2026/09/28', '臺北'))
-        self.assertFalse(matches_journey('2026/09/28 彰化 到 新竹 票數 X 1', '2026/09/28', '臺北'))
-        self.assertFalse(matches_journey('2026/09/28 彰化 到 臺北 票數 X 10', '2026/09/28', '臺北'))
+    def test_journey_check_requires_yuanlin_to_banqiao_single_ticket(self):
+        self.assertTrue(matches_journey('2026/09/28 員林 到 板橋 票數 X 1', '2026/09/28', '板橋'))
+        self.assertFalse(matches_journey('2026/09/28 彰化 到 板橋 票數 X 1', '2026/09/28', '板橋'))
+        self.assertFalse(matches_journey('2026/09/28 員林 到 臺北 票數 X 1', '2026/09/28', '板橋'))
+        self.assertFalse(matches_journey('2026/09/28 員林 到 板橋 票數 X 10', '2026/09/28', '板橋'))
 
     def test_target_limit_survives_restart_and_unresolved_orders_block(self):
         with tempfile.TemporaryDirectory() as temp:
-            base = Path(temp) / '20260928-3360-1210.json'
+            base = Path(temp) / '20260928-3390-1020.json'
             for i in range(5):
                 count, path = booking_progress(base, 5)
                 self.assertEqual(count, i)
@@ -66,7 +66,7 @@ class PollingTests(unittest.TestCase):
 
     def test_pending_booking_blocks_second_dispatch_and_survives_restart(self):
         with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / 'state/20260928-3360-1210.json'
+            path = Path(temp) / 'state/20260928-3390-1020.json'
             save_booking_state(path, {'status': 'pending'}, exclusive=True)
             with self.assertRaises(FileExistsError):
                 save_booking_state(path, {'status': 'pending'}, exclusive=True)
@@ -146,8 +146,8 @@ class PlatformTests(unittest.TestCase):
     def test_booking_state_is_utf8(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'r.json'
-            save_booking_state(path, {'route': '彰化→臺北'})
-            self.assertIn('彰化→臺北'.encode('utf-8'), path.read_bytes())
+            save_booking_state(path, {'route': '員林→板橋'})
+            self.assertIn('員林→板橋'.encode('utf-8'), path.read_bytes())
 
 
 if __name__ == '__main__':

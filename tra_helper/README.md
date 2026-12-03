@@ -2,7 +2,7 @@
 
 首次安裝與跨平台使用請先閱讀 [專案使用說明](../README.md)。本文件補充執行行為與網站介面。
 
-預設目標：**2026/09/28，10:00～16:00 出發，彰化→新竹，每次一張一般座，全票，預設累計一張，車種不限、接受同班車換座、不指定座位。**
+預設目標：**2026/09/28，10:00～16:00 出發，員林→板橋，每次一張一般座，全票，預設累計一張、最多兩張，車種不限、接受同班車換座、不指定座位。**
 
 自動流程：填表 → 查詢 → 無票以最短 10 秒的查詢間隔再查 → 有車次時選目前顯示列表中最早且符合條件的直達車 → 送出一次訂位 → 取得成功訊息及訂票代碼 → 選全票 → 選車站窗口／超商付款 → 確認最終未付款頁 → 保存本張代碼 → 未達累計目標則再查，達目標停止並通知。**不付款、不加購、不自動取消**。需要人工驗證或結果不明時暫停。因此正常流程可自動查詢及訂位，但不能保證在網站要求驗證時也完全無人操作。
 
@@ -33,21 +33,21 @@ python tra_helper.py --browser /usr/bin/chromium --interval 180
 預設 --interval 10、--auto-book、--max-attempts 0。0 表示沒有固定查詢次數上限，持續到成功、需要接手、手動停止或乘車時段結束。可用 --max-attempts 60 限制次數；--interval 最低 10 秒。
 --no-allow-seat-change 可取消中途換座；--types 可限制車種（見 --help）。
 
-## 執行範例：彰化到台北
+## 執行範例：員林到板橋
 
 ```bash
-.venv/bin/python tra_helper.py --date 2026/09/28 --destination 台北 --start 10:00 --end 18:00 --target-tickets 5 --captcha-ocr
+.venv/bin/python tra_helper.py --date 2026/09/28 --start 10:00 --end 18:00 --target-tickets 2 --captcha-ocr
 ```
 
-每張全票、累計五張後停止。目的地及時段由參數指定；省略參數仍採原本新竹、10:00～16:00 設定。台北紀錄使用 `20260928-3360-1000*.json`，不會覆寫新竹紀錄，也不會自動取消既有票。
+每張全票、累計兩張後停止。時段由參數指定；省略時為 10:00～16:00。紀錄使用 `20260928-3390-1020*.json`，不會覆寫舊版彰化出發的紀錄，也不會自動取消既有票。
 
-## 累計五張
+## 累計兩張
 
 ```bash
-.venv/bin/python tra_helper.py --date 2026/09/28 --start 10:00 --end 16:00 --target-tickets 5 --captcha-ocr
+.venv/bin/python tra_helper.py --date 2026/09/28 --start 10:00 --end 16:00 --target-tickets 2 --captcha-ocr
 ```
 
-`--target-tickets` 接受 1～5，預設仍是 1。每次訂一張，允許同班車；不等待湊足五個座位，也不保證同車廂或相鄰。每張確認全票與最終未付款頁並保存後，才依原查詢間隔繼續。任何不明訂位、驗證失敗或後續流程未完成都停止。已訂票即使自行取消也不會自動補訂；需核對並處理本機紀錄。
+`--target-tickets` 接受 1～2，預設仍是 1。每次訂一張，允許同班車；不等待湊足兩個座位，也不保證同車廂或相鄰。每張確認全票與最終未付款頁並保存後，才依原查詢間隔繼續。任何不明訂位、驗證失敗或後續流程未完成都停止。已訂票即使自行取消也不會自動補訂；需核對並處理本機紀錄。
 
 ## 英數字圖片驗證碼 OCR
 
@@ -105,8 +105,8 @@ pending 只表示訂位送出前已保存防重複紀錄，不能當作成功或
 - 若指定最多查詢次數，到達上限就停止；最晚在乘車時段結束時停止。
 - 403、429、伺服器錯誤、網路失敗、未知結果均停止，不連續重試；伺服器有 Retry-After 時會顯示等待資訊，不自行重啟或換 IP。
 - **每次選車結果只送出一次訂位 POST。** 送出前先保存 pending 紀錄；若逾時或未辨識結果，停止並要求先查訂票紀錄。唯一自動恢復例外：HTTP 200 訂位回應頁的錯誤框精確符合現場驗證的「該區間剩餘座位不足」（可帶既定的輸入資料錯誤提示）。此時把紀錄保存為 `archive/*.sold-out-*.json`，再開始新一輪查票；不在原頁重送。精確符合已觀察回應的驗證失敗則歸檔為 `archive/*.captcha-rejected-*.json` 並停止，不自動重試。其他錯誤、含額外未知訊息或不明結果均保留 pending。
-- 成功後保存訂票代碼與車次，不含身分證。預設位置為 `~/.local/state/tra-ticket-helper/YYYYMMDD-3360-1210.json`（或 XDG_STATE_HOME 下）；第二張起為同檔名前綴的 `-order-2.json`、`-order-3.json` 等，各自保留訂票代碼。
-- 同日期路線有 pending 或未完成票種的 booked 時停止；完整 booked 計入目標。`--target-tickets 5` 表示包含既有紀錄在內共 5 張，不是每次啟動再加 5 張。只有查證沒有訂單或已取消，才可移除相應紀錄。
+- 成功後保存訂票代碼與車次，不含身分證。預設位置為 `~/.local/state/tra-ticket-helper/YYYYMMDD-3390-1020.json`（或 XDG_STATE_HOME 下；Windows 為 `%LOCALAPPDATA%\tra-ticket-helper`）；第二張為同檔名前綴的 `-order-2.json`，各自保留訂票代碼。
+- 同日期路線有 pending 或未完成票種的 booked 時停止；完整 booked 計入目標。`--target-tickets 2` 表示包含既有紀錄在內共 2 張，不是每次啟動再加 2 張。只有查證沒有訂單或已取消，才可移除相應紀錄。
 - 網頁圖片、JS 與正常驗證會產生一般請求；10 秒並非對所有網頁 HTTP 資源的限制。
 - 程式每 250 毫秒處理本機瀏覽器事件，並不會每 250 毫秒查票。
 
@@ -144,7 +144,7 @@ pending 只表示訂位送出前已保存防重複紀錄，不能當作成功或
 
 訂票首頁主要欄位：
 - custIdTypeEnum、pid、tripType=ONEWAY、orderType=BY_TIME。
-- ticketOrderParamList[0].startStation=3360-彰化、endStation=1210-新竹 或 1000-臺北（同前綴）。
+- ticketOrderParamList[0].startStation=3390-員林、endStation=1020-板橋（同前綴）。
 - rideDate、startOrEndTime=true、startTime、endTime、normalQty=1、chgSeat、seatPref。
 - trainTypeList：11 自強3000、1 太魯閣、2 普悠瑪、3 自強、4 莒光、5 復興。
 

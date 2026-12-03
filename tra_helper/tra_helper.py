@@ -31,7 +31,9 @@ QUERY = ROOT + QUERY_PATH
 HOSTS = {'www.trc.com.tw', 'www.railway.gov.tw'}
 TYPES = {'3000': '11', 'taroko': '1', 'puyuma': '2',
          'tzechiang': '3', 'chukuang': '4', 'fuhsing': '5'}
-DESTINATIONS = {'新竹': ('1210', '新竹'), '台北': ('1000', '臺北')}
+ORIGIN = ('3390', '員林')  # 台鐵現行站碼與官網車站名稱
+DESTINATIONS = {'板橋': ('1020', '板橋')}
+MAX_TICKETS = 2
 # Only inspect a visible error box, NEVER the whole page for no-seat phrases.
 ERROR_SELECTOR = '#errorDiv:visible, .info-error:visible, #alertInfo:visible, .search-trip-mag:visible'
 NO_SEAT = re.compile(r'剩餘座位不足|已無剩餘座位|沒有剩餘座位|查無符合條件[的之]?列車|行程1 的車次均沒有空位|目前查無可售座位')
@@ -108,7 +110,7 @@ def success_code(text):
 def matches_journey(text, date, destination):
     compact = re.sub(r'[^0-9A-Za-z/:\u4e00-\u9fff]', '', text).replace('臺', '台')
     destination = destination.replace('臺', '台')
-    return (any(v in compact for v in (f'{date}彰化到{destination}', f'{date}彰化{destination}'))
+    return (any(v in compact for v in (f'{date}{ORIGIN[1]}到{destination}', f'{date}{ORIGIN[1]}{destination}'))
             and bool(re.search(r'票數\s*[Xx×]\s*1(?!\d)', text)))
 
 
@@ -258,12 +260,12 @@ def main():
     ap.add_argument('--date', default='2026/09/28')
     ap.add_argument('--start', default='10:00')
     ap.add_argument('--end', default='16:00')
-    ap.add_argument('--destination', choices=DESTINATIONS, default='新竹', help='從彰化出發的目的地')
+    ap.add_argument('--destination', choices=DESTINATIONS, default='板橋', help=f'從{ORIGIN[1]}出發的目的地')
     ap.add_argument('--allow-seat-change', action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument('--types', default=','.join(TYPES))
     ap.add_argument('--interval', type=int, default=10, help='查詢 POST 最小間隔秒數，至少 10；網頁耗時可能使實際間隔更長')
     ap.add_argument('--max-attempts', type=int, default=0, help='最多查詢次數；0 表示持續到成功、錯誤、手動停止或乘車時段結束')
-    ap.add_argument('--target-tickets', type=int, default=1, help='此日期路線累計訂位上限 1～5 張，每次訂 1 張，包含已保存的完成紀錄')
+    ap.add_argument('--target-tickets', type=int, default=1, help=f'此日期路線累計訂位上限 1～{MAX_TICKETS} 張，每次訂 1 張，包含已保存的完成紀錄')
     ap.add_argument('--browser', default=shutil.which('chromium'), help='Arch 可用 /usr/bin/chromium')
     ap.add_argument('--channel', help='也可用 chrome 或 msedge')
     ap.add_argument('--debug-port', type=int, default=0, help='本機 Chromium 偵錯埠；0 關閉，供現場監看')
@@ -280,8 +282,8 @@ def main():
     args = ap.parse_args()
     if args.interval < 10 or args.max_attempts < 0:
         ap.error('interval 至少 10；max-attempts 必須大於或等於 0')
-    if not 1 <= args.target_tickets <= 5:
-        ap.error('target-tickets 必須介於 1～5')
+    if not 1 <= args.target_tickets <= MAX_TICKETS:
+        ap.error(f'target-tickets 必須介於 1～{MAX_TICKETS}')
     if not 0 <= args.captcha_length <= 12 or not 1 <= args.captcha_timeout <= 60:
         ap.error('captcha-length 必須介於 0～12；captcha-timeout 必須介於 1～60')
     if args.debug_port and not 1024 <= args.debug_port <= 65535:
@@ -301,8 +303,8 @@ def main():
     if datetime.now(ZoneInfo('Asia/Taipei')) >= deadline:
         ap.error('乘車時段已過期')
     destination_code, destination_name = DESTINATIONS[args.destination]
-    route_name = f'彰化→{destination_name}'
-    booking_base = state_root() / (date.strftime('%Y%m%d') + f'-3360-{destination_code}.json')
+    route_name = f'{ORIGIN[1]}→{destination_name}'
+    booking_base = state_root() / (date.strftime('%Y%m%d') + f'-{ORIGIN[0]}-{destination_code}.json')
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -571,7 +573,7 @@ def main():
             set_choice(page, '#tripType1')
             set_choice(page, '#passport' if args.passport else '#personlType')
             page.locator('#pid').fill(pid)
-            for selector, value in [('#startStation1', '3360-彰化'),
+            for selector, value in [('#startStation1', f'{ORIGIN[0]}-{ORIGIN[1]}'),
                                     ('#endStation1', f'{destination_code}-{destination_name}'),
                                     ('#rideDate1', args.date), ('#normalQty1', '1')]:
                 page.locator(selector).fill(value)
