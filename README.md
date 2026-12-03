@@ -2,7 +2,7 @@
 
 用 Python 和 Chromium 操作台鐵官網，定時查詢符合條件的直達車，每次訂一張全票，累計達到目標後停止。取得訂票代碼後會完成「全票 → 車站窗口／超商付款方式 → 最終未付款頁」，**不自動付款或取消車票**。
 
-目前出發站固定為 **彰化**，目的地可選 **新竹、台北**；可設定日期、出發時段、車種與累計張數。支援選用 OpenRouter 圖片驗證碼辨識，互動式驗證或結果不明時暫停。
+目前出發站固定為 **員林**（站碼 3390），抵達站固定為 **板橋**（站碼 1020）；可設定日期、出發時段、車種與累計張數（**最多 2 張**）。支援選用 OpenRouter 圖片驗證碼辨識，互動式驗證或結果不明時暫停。
 
 ## 環境與相容性
 
@@ -13,8 +13,8 @@
 | Arch Linux 桌面 | 已實測；可使用系統 Chromium 或 Playwright Chromium。實測 Python 3.14.6、Playwright 1.63.0 |
 | Ubuntu／Debian 桌面 | 提供 Playwright 瀏覽器及系統依賴安裝方式；本專案尚未在這些系統實測 |
 | macOS | 原程式使用 Unix 檔案鎖，具備相應介面；可嘗試 Playwright Chromium，但本專案尚未實測 |
-| Windows 原生 Python | **目前不相容**：程式使用 `fcntl`、`os.getuid()` 等 Unix 介面 |
-| Windows WSL2 | 可在具 GUI 支援的 Linux 環境嘗試下方 Ubuntu 流程；尚未實測，純文字 WSL 環境不足以顯示訂票視窗 |
+| Windows 10／11 原生 Python | 已加入支援（檔案鎖改用 `msvcrt`、紀錄改存 `%LOCALAPPDATA%`、補 `tzdata`）；自動測試在 Linux 執行，**尚未在 Windows 實機完整訂票** |
+| Windows WSL2 | 建議改用上列原生 Windows 方式；WSL 需 GUI 支援才能顯示訂票視窗 |
 | 無桌面的伺服器／容器 | 不是現成支援的使用方式；腳本固定開啟可見瀏覽器，也可能需要本人操作驗證 |
 
 Playwright 的系統支援範圍不等於本腳本已完成跨平台驗證。瀏覽器版本與系統需求請參考 [官方安裝文件](https://playwright.dev/python/docs/intro#system-requirements)；瀏覽器下載和 Linux 依賴指令見 [官方瀏覽器文件](https://playwright.dev/python/docs/browsers)。
@@ -76,18 +76,40 @@ python -m playwright install chromium
 
 macOS 的安裝指令供嘗試使用；目前沒有完整訂票實測紀錄。
 
+### Windows 10／11
+
+1. 從 [python.org](https://www.python.org/downloads/windows/) 安裝 Python 3.10 以上，安裝時勾選「Add python.exe to PATH」。
+2. 解壓縮專案後，在 `train-main\tra_helper` 資料夾開啟 PowerShell（資料夾空白處 Shift＋右鍵 →「在這裡開啟 PowerShell 視窗」）。
+3. 依序執行：
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r ..\requirements.txt
+python -m playwright install chromium
+```
+
+若 `Activate.ps1` 出現「已停用指令碼執行」，先執行一次 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` 再啟用；或改用命令提示字元（cmd）執行 `.venv\Scripts\activate.bat`。
+
+Windows 沒有預設的 `chromium` 指令，程式會自動改用 Playwright 下載的 Chromium；已安裝 Chrome 也可加 `--channel chrome`。PowerShell 的換行符號是反引號 `` ` ``，不是 `\`，建議把下方範例參數寫成同一行：
+
+```powershell
+python tra_helper.py --date 2026/09/28 --start 10:00 --end 18:00 --target-tickets 2 --interval 10 --captcha-ocr
+```
+
+預先設定 API key：`$env:OPENROUTER_API_KEY = "..."`（只在該視窗有效）。Windows 沒有桌面通知，完成訂位時只在終端顯示並發出提示音。
+
 ## 執行
 
 以下指令都在 `train/tra_helper` 目錄、啟用 venv 後執行。**日期請改成實際乘車日期**；範例保留此次使用的 2026/09/28，過期後不可直接照抄。執行會產生真實訂位。
 
-彰化到台北，10:00～18:00 出發，最多累計五張，啟用圖片驗證碼辨識：
+員林到板橋，10:00～18:00 出發，最多累計兩張，啟用圖片驗證碼辨識：
 
 ```bash
 python tra_helper.py \
   --date 2026/09/28 \
-  --destination 台北 \
   --start 10:00 --end 18:00 \
-  --target-tickets 5 \
+  --target-tickets 2 \
   --interval 10 \
   --captcha-ocr
 ```
@@ -99,19 +121,19 @@ python tra_helper.py \
 只查票、不自動選車訂位：
 
 ```bash
-python tra_helper.py --date 2026/09/28 --destination 台北 --start 10:00 --end 18:00 --no-auto-book
+python tra_helper.py --date 2026/09/28 --start 10:00 --end 18:00 --no-auto-book
 ```
 
-只想訂一張，將 `--target-tickets 5` 改成 `--target-tickets 1`。改去新竹，使用 `--destination 新竹`。
+只想訂一張，將 `--target-tickets 2` 改成 `--target-tickets 1`。
 
 ### 常用參數
 
 | 參數 | 說明／預設值 |
 |---|---|
 | `--date YYYY/MM/DD` | 乘車日；程式內建舊預設 `2026/09/28`，請每次明確指定 |
-| `--destination 台北` | 可選 `台北`、`新竹`；預設新竹，出發站固定彰化 |
+| `--destination 板橋` | 目前只有 `板橋`，可省略；出發站固定員林 |
 | `--start HH:MM --end HH:MM` | 出發時段；整點或半點，結束必須晚於開始；預設 10:00～16:00 |
-| `--target-tickets N` | 同日期路線累計 1～5 張，預設 1；包含本機已保存的完成訂位 |
+| `--target-tickets N` | 同日期路線累計 1～2 張，預設 1；包含本機已保存的完成訂位，超過 2 會直接拒絕執行 |
 | `--interval N` | 查詢 POST 最小間隔秒數，最低及預設 10；頁面耗時可能使間隔更長 |
 | `--max-attempts N` | 查詢次數上限；預設 0 代表不設次數上限，仍受停止條件限制 |
 | `--no-auto-book` | 只自動查詢；預設會自動選車、訂位 |
@@ -142,13 +164,13 @@ python tra_helper.py --date 2026/09/28 --destination 台北 --start 10:00 --end 
 
 ## 訂位紀錄與續跑
 
-紀錄放在 `$XDG_STATE_HOME/tra-ticket-helper`；未設定時為 `~/.local/state/tra-ticket-helper`，不在 Git 倉庫內。
+紀錄放在 `$XDG_STATE_HOME/tra-ticket-helper`；未設定時，Linux／macOS 為 `~/.local/state/tra-ticket-helper`，Windows 為 `%LOCALAPPDATA%\tra-ticket-helper`（通常是 `C:\Users\使用者名稱\AppData\Local\tra-ticket-helper`），不在 Git 倉庫內。
 
-- 台北：`YYYYMMDD-3360-1000.json`，第二張起加上 `-order-2.json`、`-order-3.json` 等。
-- 新竹：`YYYYMMDD-3360-1210.json`，後續張數同樣各自保存。
+- 員林→板橋：`YYYYMMDD-3390-1020.json`，第二張為 `YYYYMMDD-3390-1020-order-2.json`。
+- 舊版彰化出發的紀錄（`-3360-` 開頭）不會被計入，也不會被覆寫。
 - `pending` 代表已準備送出／送出但結果未確認；不可當作成功或失敗。
 - `booked` 代表已取得訂票代碼；`ui_stage: complete` 才代表票種與未付款最終頁確認完成。
-- `--target-tickets 5` 是包含既有完成紀錄在內的 **總共五張**，不是每次啟動多訂五張；不同目的地分開計算。
+- `--target-tickets 2` 是包含既有完成紀錄在內的 **總共兩張**，不是每次啟動多訂兩張。
 - 每次訂一張，可重複同班車，不保證相鄰座位或同車廂。選車以當頁最早符合時段的直達一般座為準。
 - 有未確認結果或未完成票種的紀錄會阻止續跑。先到官網查明結果；不要直接刪除紀錄重訂。
 - 自行取消車票後，本機紀錄不會自動同步，也不會自動補訂。確認已取消後，才手動封存對應紀錄。
@@ -166,7 +188,8 @@ API key 與身分證不寫進程式或訂位紀錄。正常執行不保存驗證
 - **找不到 Chromium 執行檔**：確認 venv 已啟用，執行 `python -m playwright install chromium`，再用 `--browser ''` 指定 Playwright 版本。
 - **缺少 Linux 系統函式庫**：在 Playwright 支援的 Debian／Ubuntu 執行 `python -m playwright install --with-deps chromium`；Arch 使用系統套件安裝 Chromium。
 - **視窗開不起來**：確認有桌面／GUI、DISPLAY 或 Wayland 環境。這個版本沒有無頭搶票模式。
-- **Windows 出現 `fcntl` 或 `getuid` 錯誤**：原生 Windows 目前不相容，請改用 Linux；具 GUI 的 WSL2 可嘗試但未實測。
+- **Windows 出現 `fcntl` 或 `getuid` 錯誤**：代表仍在使用舊版程式，請改用已加入 Windows 支援的版本。
+- **Windows 出現 `No time zone found with key Asia/Taipei`**：重新執行 `python -m pip install -r ..\requirements.txt` 安裝 `tzdata`。
 - **顯示已有訂位紀錄**：先查官網訂票紀錄，核對是否已成功、已取消，或票種流程未完成。
 - **`ERR_BLOCKED_BY_CLIENT`**：可能是本程式因限流、防重複或停止條件攔截請求，請查看終端原因，不代表台鐵網站必然故障。
 - **一般瀏覽器不出驗證，腳本卻出現**：腳本另開新的瀏覽器工作階段；網站的背景驗證可能作出不同判定，仍需完成當頁驗證。
@@ -181,7 +204,7 @@ python -m playwright install chromium
 python -m unittest discover -p 'test_*.py' -v
 ```
 
-測試使用本機頁面或假瀏覽器，不呼叫真實 LLM API，也不建立真實訂位。這個版本共 44 項測試，涵蓋限流、驗證碼、防重複、不同目的地、累計五張及票種流程。
+測試使用本機頁面或假瀏覽器，不呼叫真實 LLM API，也不建立真實訂位。這個版本共 48 項測試，涵蓋跨平台檔案鎖與紀錄路徑、限流、驗證碼、防重複、員林→板橋路線、累計兩張上限及票種流程。
 
 | 檔案 | 內容 |
 |---|---|
