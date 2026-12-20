@@ -8,6 +8,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -30,10 +31,22 @@ QUERY = ROOT + QUERY_PATH
 HOSTS = {'www.trc.com.tw', 'www.railway.gov.tw'}
 TYPES = {'3000': '11', 'taroko': '1', 'puyuma': '2',
          'tzechiang': '3', 'chukuang': '4', 'fuhsing': '5'}
-DESTINATIONS = {'新竹': ('1210', '新竹'), '台北': ('1000', '臺北')}
+ORIGIN = ('3390', '員林')  # 台鐵現行站碼與官網車站名稱
+DESTINATIONS = {'板橋': ('1020', '板橋')}
+MAX_TICKETS = 2
 # Only inspect a visible error box, NEVER the whole page for no-seat phrases.
 ERROR_SELECTOR = '#errorDiv:visible, .info-error:visible, #alertInfo:visible, .search-trip-mag:visible'
 NO_SEAT = re.compile(r'剩餘座位不足|已無剩餘座位|沒有剩餘座位|查無符合條件[的之]?列車|行程1 的車次均沒有空位|目前查無可售座位')
+# Three short beeps in the page itself, so the alert is audible even when the terminal bell is muted.
+BEEP_JS = '''() => { try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.25, 0.5].forEach(t => {
+        const osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.frequency.value = 880; gain.gain.value = 0.2;
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + t); osc.stop(ctx.currentTime + t + 0.15);
+    });
+} catch (e) {} }'''
 DANGER = re.compile(r'驗證|過於頻繁|過於頻密|稍後再試|系統忙碌|連線|逾時|停權|身分|身份|證號|必填')
 
 
@@ -107,7 +120,7 @@ def success_code(text):
 def matches_journey(text, date, destination):
     compact = re.sub(r'[^0-9A-Za-z/:\u4e00-\u9fff]', '', text).replace('臺', '台')
     destination = destination.replace('臺', '台')
-    return (any(v in compact for v in (f'{date}彰化到{destination}', f'{date}彰化{destination}'))
+    return (any(v in compact for v in (f'{date}{ORIGIN[1]}到{destination}', f'{date}{ORIGIN[1]}{destination}'))
             and bool(re.search(r'票數\s*[Xx×]\s*1(?!\d)', text)))
 
 
@@ -157,14 +170,14 @@ def save_booking_state(path, payload, exclusive=False):
     data = json.dumps(payload, ensure_ascii=False, indent=2)
     if exclusive:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, 'w') as f:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
     else:
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.booking-')
         try:
-            with os.fdopen(fd, 'w') as f:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
                 f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
@@ -178,7 +191,7 @@ def booking_progress(base, target):
     paths = ([base] if base.exists() else []) + sorted(base.parent.glob(base.stem + '-order-*.json'))
     codes = set()
     for path in paths:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding='utf-8'))
         if (data.get('status') != 'booked' or data.get('ui_stage') != 'complete'
                 or data.get('quantity') != 1 or not data.get('booking_code')):
             raise RuntimeError(f'有尚未確認完成的訂位，請先查官網紀錄：{path}')
@@ -221,15 +234,32 @@ def notify(message):
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def state_root():
+    """Per-user private state directory; XDG_STATE_HOME wins on every platform."""
+    if os.environ.get('XDG_STATE_HOME'):
+        base = Path(os.environ['XDG_STATE_HOME'])
+    elif sys.platform == 'win32':
+        base = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local')
+    else:
+        base = Path.home() / '.local/state'
+    return base / 'tra-ticket-helper'
+
+
 def single_instance():
-    # Arch/Linux: flock is released automatically even after crashes.
-    import fcntl
-    path = Path(tempfile.gettempdir()) / f'tra-poller-{os.getuid()}.lock'
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    # The OS releases both lock kinds automatically when the process exits, even after crashes.
+    user = os.getuid() if hasattr(os, 'getuid') else re.sub(r'[^0-9A-Za-z_-]', '_', getpass.getuser())
+    path = Path(tempfile.gettempdir()) / f'tra-poller-{user}.lock'
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
     handle = os.fdopen(fd, 'r+')
     try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        if sys.platform == 'win32':
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, PermissionError):  # Windows reports a held lock as EACCES
         handle.close()
         raise RuntimeError('已有一份助手在執行，請先關閉它。')
     return handle
@@ -240,12 +270,13 @@ def main():
     ap.add_argument('--date', default='2026/09/28')
     ap.add_argument('--start', default='10:00')
     ap.add_argument('--end', default='16:00')
-    ap.add_argument('--destination', choices=DESTINATIONS, default='新竹', help='從彰化出發的目的地')
+    ap.add_argument('--destination', choices=DESTINATIONS, default='板橋', help=f'從{ORIGIN[1]}出發的目的地')
     ap.add_argument('--allow-seat-change', action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument('--types', default=','.join(TYPES))
+    ap.add_argument('--train-no', default='', help='只訂指定車次，多個用逗號分隔，例如 152,156；省略表示時段內任一班')
     ap.add_argument('--interval', type=int, default=10, help='查詢 POST 最小間隔秒數，至少 10；網頁耗時可能使實際間隔更長')
     ap.add_argument('--max-attempts', type=int, default=0, help='最多查詢次數；0 表示持續到成功、錯誤、手動停止或乘車時段結束')
-    ap.add_argument('--target-tickets', type=int, default=1, help='此日期路線累計訂位上限 1～5 張，每次訂 1 張，包含已保存的完成紀錄')
+    ap.add_argument('--target-tickets', type=int, default=1, help=f'此日期路線累計訂位上限 1～{MAX_TICKETS} 張，每次訂 1 張，包含已保存的完成紀錄')
     ap.add_argument('--browser', default=shutil.which('chromium'), help='Arch 可用 /usr/bin/chromium')
     ap.add_argument('--channel', help='也可用 chrome 或 msedge')
     ap.add_argument('--debug-port', type=int, default=0, help='本機 Chromium 偵錯埠；0 關閉，供現場監看')
@@ -262,13 +293,16 @@ def main():
     args = ap.parse_args()
     if args.interval < 10 or args.max_attempts < 0:
         ap.error('interval 至少 10；max-attempts 必須大於或等於 0')
-    if not 1 <= args.target_tickets <= 5:
-        ap.error('target-tickets 必須介於 1～5')
+    if not 1 <= args.target_tickets <= MAX_TICKETS:
+        ap.error(f'target-tickets 必須介於 1～{MAX_TICKETS}')
     if not 0 <= args.captcha_length <= 12 or not 1 <= args.captcha_timeout <= 60:
         ap.error('captcha-length 必須介於 0～12；captcha-timeout 必須介於 1～60')
     if args.debug_port and not 1024 <= args.debug_port <= 65535:
         ap.error('debug-port 必須是 0 或介於 1024～65535')
     selected = args.types.split(',')
+    wanted_trains = {t.strip() for t in args.train_no.split(',') if t.strip()}
+    if any(not re.fullmatch(r'\d{1,4}', t) for t in wanted_trains):
+        ap.error('--train-no 只能填車次號碼，多個用逗號分隔，例如 152,156')
     if any(t not in TYPES for t in selected):
         ap.error('車種：' + ','.join(TYPES))
     try:
@@ -282,14 +316,14 @@ def main():
     deadline = datetime.combine(date, end, ZoneInfo('Asia/Taipei'))
     if datetime.now(ZoneInfo('Asia/Taipei')) >= deadline:
         ap.error('乘車時段已過期')
-    state_root = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'tra-ticket-helper'
     destination_code, destination_name = DESTINATIONS[args.destination]
-    route_name = f'彰化→{destination_name}'
-    booking_base = state_root / (date.strftime('%Y%m%d') + f'-3360-{destination_code}.json')
+    route_name = f'{ORIGIN[1]}→{destination_name}'
+    booking_base = state_root() / (date.strftime('%Y%m%d') + f'-{ORIGIN[0]}-{destination_code}.json')
     try:
         from playwright.sync_api import sync_playwright
-    except ImportError:
-        ap.error('請先執行 python -m pip install playwright')
+    except ImportError as e:
+        # Show the real cause: an installed package can still fail to load (e.g. a missing Windows DLL).
+        ap.error(f'無法載入 playwright：{e}\n若尚未安裝，請執行 python -m pip install -r ../requirements.txt')
     try:
         lock = single_instance()
     except (RuntimeError, OSError, ImportError) as e:
@@ -334,12 +368,14 @@ def main():
              'settle': 0.0, 'events': [], 'next': 0.0, 'quit': False,
              'hard_stop': False, 'booking_started': False, 'booking_armed': False,
              'book_responded': False, 'book_status': None, 'candidate': None, 'receipt': None,
-             'captcha_attempted': set(), 'finalize_expected': None, 'finalize_sent': set()}
+             'captcha_attempted': set(), 'finalize_expected': None, 'finalize_sent': set(),
+             'human_captcha': None}
 
     with sync_playwright() as p:
-        launch = {'headless': False}
+        # Allow the captcha alert sound without a prior click in the page.
+        launch = {'headless': False, 'args': ['--autoplay-policy=no-user-gesture-required']}
         if args.debug_port:
-            launch['args'] = [f'--remote-debugging-port={args.debug_port}', '--remote-debugging-address=127.0.0.1']
+            launch['args'] += [f'--remote-debugging-port={args.debug_port}', '--remote-debugging-address=127.0.0.1']
         if args.channel:
             launch['channel'] = args.channel
         elif args.browser:
@@ -374,6 +410,15 @@ def main():
                 if not gate.take(now):
                     block(route, '查詢間隔未到或次數已達上限，已擋下重送。')
                     return
+                if (not state['armed'] and state['human_captcha'] == 'query'
+                        and state['mode'] == 'paused' and not state['hard_stop']):
+                    # The person solved the captcha and pressed the page's own button: resume as if armed.
+                    state['armed'] = True
+                    state['mode'] = 'submitted'
+                    state['timeout'] = now + 60
+                    state['responded'] = state['document'] = False
+                    print('已偵測到你完成驗證並送出查詢，自動接續。', flush=True)
+                state['human_captcha'] = None
                 if not state['armed']:
                     pause('偵測到手動查詢，已停止排程，請先查看結果。')
                 state['armed'] = False
@@ -391,7 +436,14 @@ def main():
                 state['booking_started'] = True
                 state['document'] = False
                 if not state['booking_armed']:
-                    pause('已偵測到手動訂位，停止排程並等待結果。')
+                    if state['human_captcha'] == 'booking' and not state['hard_stop']:
+                        # Same single pending record as an automatic submit; only the wait resumes.
+                        state['mode'] = 'booking'
+                        state['timeout'] = time.monotonic() + 60
+                        print('已偵測到你完成驗證並送出訂位。', flush=True)
+                    else:
+                        pause('已偵測到手動訂位，停止排程並等待結果。')
+                state['human_captcha'] = None
                 state['booking_armed'] = False
                 print('訂位已送出，等待明確結果；結果不明時不會重送。', flush=True)
             elif (u.hostname in HOSTS and req.method == 'POST'
@@ -456,13 +508,24 @@ def main():
             return (page.locator('#secondVerification:visible, #verifyCode:visible, iframe[src*="bframe"]:visible').count() > 0
                     or bool(captcha_ocr.visible_controls(page, args.captcha_input_selector)))
 
+        def alert_human():
+            page.bring_to_front()
+            try:
+                controls = captcha_ocr.visible_controls(page, args.captcha_input_selector)
+                if controls:
+                    controls[0].focus()  # type straight away, no click needed
+                page.evaluate(BEEP_JS)
+            except Exception:
+                pass  # The alert is a convenience; never let it break the flow.
+
         def resolve_captcha(phase, confirm=False):
             if state['hard_stop'] or state['booking_started'] or booking_file.exists():
                 pause('訂位已送出或結果待確認，不再自動處理驗證。請先查訂票紀錄。', hard=True)
                 return False
             if not ocr:
-                pause('出現驗證，請在瀏覽器人工完成；可用 --captcha-ocr 啟用英數字圖片辨識。')
-                page.bring_to_front()
+                state['human_captcha'] = phase
+                pause('出現驗證碼：請在瀏覽器輸入，再按網頁上的按鈕送出；程式會自動接續，不用輸入 c。')
+                alert_human()
                 return False
             if phase in state['captcha_attempted']:
                 pause('這一步已辨識過一次，驗證仍未完成；請人工處理，不自動重試。')
@@ -536,6 +599,7 @@ def main():
 
         def fill():
             state['mode'] = 'loading'
+            state['human_captcha'] = None
             state['captcha_attempted'].clear()
             state['responded'] = state['submitted'] = state['document'] = False
             page.goto(QUERY, wait_until='domcontentloaded', timeout=60000)
@@ -554,7 +618,7 @@ def main():
             set_choice(page, '#tripType1')
             set_choice(page, '#passport' if args.passport else '#personlType')
             page.locator('#pid').fill(pid)
-            for selector, value in [('#startStation1', '3360-彰化'),
+            for selector, value in [('#startStation1', f'{ORIGIN[0]}-{ORIGIN[1]}'),
                                     ('#endStation1', f'{destination_code}-{destination_name}'),
                                     ('#rideDate1', args.date), ('#normalQty1', '1')]:
                 page.locator(selector).fill(value)
@@ -604,6 +668,13 @@ def main():
                 candidate = candidate_from_cells(cells, args.start, args.end)
                 if candidate:
                     choices.append((candidate, radio.get_attribute('id')))
+            if wanted_trains:
+                choices = [item for item in choices if item[0]['train_no'] in wanted_trains]
+                if not choices:
+                    # Other trains have seats, but not the requested one: keep polling like a no-seat result.
+                    print('有其他車次可訂，但指定車次 ' + ','.join(sorted(wanted_trains)) + ' 沒有符合條件的座位。', flush=True)
+                    schedule(error_text())
+                    return
             if not choices:
                 pause('沒有能核對的直達一般座車次，請查看瀏覽器。')
                 return

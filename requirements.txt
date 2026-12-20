@@ -1,2 +1,4 @@
 # Version used in the verified local environment (Python >= 3.10).
 playwright==1.63.0
+# Windows has no system time zone database for zoneinfo (Asia/Taipei).
+tzdata; sys_platform == "win32"
