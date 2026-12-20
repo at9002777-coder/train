@@ -35,6 +35,7 @@ class FakeLocator:
         if '#secondVerification:visible' in self.selector: return int(self.page.captcha_visible)
         return 0
     def set_checked(self, value): self.page.checked[self.selector] = value
+    def focus(self): self.page.focused += 1
     def is_visible(self): return False
     def fill(self, value): self.page.fields[self.selector] = value
     def press(self, value): pass
@@ -56,12 +57,12 @@ class FakeLocator:
         return f'2099/09/28 {app.ORIGIN[1]} 到 {self.page.destination} 票數 X 1 10:00 ~ 18:00 出發'
     def click(self, **kwargs):
         if self.selector == '#queryForm input[type="submit"]':
-            if self.page.scenario == 'captcha_query_modal':
+            if self.page.scenario in ('captcha_query_modal', 'human_query_modal'):
                 self.page.captcha_visible = True
                 return
             self.page.dispatch(app.SEARCH_PATH)
         elif self.selector == '下一步：選擇票種':
-            if self.page.scenario.startswith('captcha_booking'):
+            if self.page.scenario.startswith('captcha_booking') or self.page.scenario == 'human_booking_modal':
                 self.page.captcha_visible = True
                 return
             self.page.dispatch(app.BOOK_PATH)
@@ -92,6 +93,11 @@ class FakePage:
         self.captcha_visible = False
         self.captcha_fills = []
         self.confirm_clicks = 0
+        self.focused = 0
+        self.beeps = 0
+        self.human_wait = 0
+    def evaluate(self, script):
+        if script == app.BEEP_JS: self.beeps += 1
     def on(self, event, callback): self.callbacks[event] = callback
     def set_default_timeout(self, timeout): pass
     def locator(self, selector): return FakeLocator(self, selector)
@@ -151,6 +157,12 @@ class FakePage:
             self.dispatch(app.SEARCH_PATH)
     def wait_for_timeout(self, milliseconds):
         self.clock[0] += milliseconds / 1000
+        if self.scenario.startswith('human') and self.captcha_visible:
+            # A person needs about 3 seconds to read, type and press the page's button.
+            self.human_wait += milliseconds
+            if self.human_wait >= 3000:
+                self.human_wait, self.captcha_visible = 0, False
+                self.dispatch(app.SEARCH_PATH if self.scenario == 'human_query_modal' else app.BOOK_PATH)
         if self.clock[0] > 100: raise AssertionError('The offline workflow did not terminate')
         if self.stage == 'success':
             receipts = [json.loads(p.read_text(encoding='utf-8')) for p in (self.directory / 'tra-ticket-helper').glob('*.json')]
@@ -311,6 +323,22 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(sum(path == app.BOOK_PATH for path, _ in requests), 1)
                 self.assertEqual(self.last_page.captcha_fills, ['aB07'] * 3)
                 self.assertEqual(self.last_ocr.transcribe.call_count, 3)
+
+    def test_human_solved_query_captcha_resumes_without_typing_c(self):
+        requests, saved, notice = self.run_scenario('human_query_modal')
+        self.assertEqual(saved['status'], 'booked')
+        self.assertEqual(sum(path == app.SEARCH_PATH for path, _ in requests), 3)
+        self.assertEqual(sum(path == app.BOOK_PATH for path, _ in requests), 1)
+        self.assertEqual(self.last_page.beeps, 3)
+        self.assertFalse(any('手動查詢' in str(call) for call in notice))
+
+    def test_human_solved_booking_captcha_books_once_and_finishes(self):
+        requests, saved, notice = self.run_scenario('human_booking_modal')
+        self.assertEqual(saved['status'], 'booked')
+        self.assertEqual(saved['ui_stage'], 'complete')
+        self.assertEqual(sum(path == app.BOOK_PATH for path, _ in requests), 1)
+        self.assertEqual(self.last_page.beeps, 1)
+        self.assertFalse(any('手動訂位' in str(call) for call in notice))
 
     def test_captcha_appearing_after_booking_click_is_filled_and_submitted_once(self):
         requests, saved, _ = self.run_scenario('captcha_booking_modal', captcha=True)
