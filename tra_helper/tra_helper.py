@@ -263,6 +263,7 @@ def main():
     ap.add_argument('--destination', choices=DESTINATIONS, default='板橋', help=f'從{ORIGIN[1]}出發的目的地')
     ap.add_argument('--allow-seat-change', action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument('--types', default=','.join(TYPES))
+    ap.add_argument('--train-no', default='', help='只訂指定車次，多個用逗號分隔，例如 152,156；省略表示時段內任一班')
     ap.add_argument('--interval', type=int, default=10, help='查詢 POST 最小間隔秒數，至少 10；網頁耗時可能使實際間隔更長')
     ap.add_argument('--max-attempts', type=int, default=0, help='最多查詢次數；0 表示持續到成功、錯誤、手動停止或乘車時段結束')
     ap.add_argument('--target-tickets', type=int, default=1, help=f'此日期路線累計訂位上限 1～{MAX_TICKETS} 張，每次訂 1 張，包含已保存的完成紀錄')
@@ -289,6 +290,9 @@ def main():
     if args.debug_port and not 1024 <= args.debug_port <= 65535:
         ap.error('debug-port 必須是 0 或介於 1024～65535')
     selected = args.types.split(',')
+    wanted_trains = {t.strip() for t in args.train_no.split(',') if t.strip()}
+    if any(not re.fullmatch(r'\d{1,4}', t) for t in wanted_trains):
+        ap.error('--train-no 只能填車次號碼，多個用逗號分隔，例如 152,156')
     if any(t not in TYPES for t in selected):
         ap.error('車種：' + ','.join(TYPES))
     try:
@@ -624,6 +628,13 @@ def main():
                 candidate = candidate_from_cells(cells, args.start, args.end)
                 if candidate:
                     choices.append((candidate, radio.get_attribute('id')))
+            if wanted_trains:
+                choices = [item for item in choices if item[0]['train_no'] in wanted_trains]
+                if not choices:
+                    # Other trains have seats, but not the requested one: keep polling like a no-seat result.
+                    print('有其他車次可訂，但指定車次 ' + ','.join(sorted(wanted_trains)) + ' 沒有符合條件的座位。', flush=True)
+                    schedule(error_text())
+                    return
             if not choices:
                 pause('沒有能核對的直達一般座車次，請查看瀏覽器。')
                 return

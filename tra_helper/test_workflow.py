@@ -162,7 +162,7 @@ class FakePage:
 
 
 class WorkflowTests(unittest.TestCase):
-    def run_scenario(self, scenario, captcha=False, target=1, existing=0, destination='板橋', end='16:00'):
+    def run_scenario(self, scenario, captcha=False, target=1, existing=0, destination='板橋', end='16:00', extra=()):
         with tempfile.TemporaryDirectory() as temp:
             directory, clock = Path(temp), [0.0]
             page = FakePage(clock, directory, scenario)
@@ -191,7 +191,7 @@ class WorkflowTests(unittest.TestCase):
                 return SimpleNamespace(start=lambda: target() if target.__name__ == 'recognize' else None)
             with patch.dict(sys.modules, {'playwright': ModuleType('playwright'), 'playwright.sync_api': module}), \
                  patch.dict(os.environ, {'XDG_STATE_HOME': temp}), \
-                 patch.object(sys, 'argv', ['tra_helper.py', '--date', '2099/09/28', '--target-tickets', str(target), '--destination', destination, '--end', end] + (['--captcha-ocr'] if captcha else [])), \
+                 patch.object(sys, 'argv', ['tra_helper.py', '--date', '2099/09/28', '--target-tickets', str(target), '--destination', destination, '--end', end] + list(extra) + (['--captcha-ocr'] if captcha else [])), \
                  patch.object(app.getpass, 'getpass', return_value='offline-placeholder'), \
                  patch.object(app, 'single_instance', return_value=Mock()), \
                  patch.object(app, 'finish_unpaid_flow'), \
@@ -220,6 +220,22 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.last_page.fields['#endTime1'], '18:00')
         self.assertTrue(all(x['route'] == '員林→板橋' for x in self.last_saved))
         self.assertTrue(all('-3390-1020' in name for name in self.last_filenames))
+
+    def test_train_no_books_only_the_requested_train(self):
+        requests, saved, _ = self.run_scenario('success', extra=['--train-no', '114'])
+        self.assertEqual(sum(path == app.BOOK_PATH for path, _ in requests), 1)
+        self.assertEqual(saved['candidate']['train_no'], '114')
+
+    def test_train_no_keeps_polling_when_requested_train_is_absent(self):
+        requests, saved, _ = self.run_scenario('success', extra=['--train-no', '999', '--max-attempts', '5'])
+        self.assertEqual(sum(path == app.BOOK_PATH for path, _ in requests), 0)
+        self.assertEqual(sum(path == app.SEARCH_PATH for path, _ in requests), 5)
+        self.assertIsNone(saved)
+
+    def test_invalid_train_no_is_rejected(self):
+        with patch.object(sys, 'argv', ['tra_helper.py', '--date', '2099/09/28', '--train-no', '自強']), \
+             patch('sys.stderr'), self.assertRaises(SystemExit):
+            app.main()
 
     def test_more_than_two_tickets_is_rejected(self):
         with patch.object(sys, 'argv', ['tra_helper.py', '--date', '2099/09/28', '--target-tickets', '3']), \

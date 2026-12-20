@@ -138,6 +138,7 @@ python tra_helper.py --date 2026/09/28 --start 10:00 --end 18:00 --no-auto-book
 | `--max-attempts N` | 查詢次數上限；預設 0 代表不設次數上限，仍受停止條件限制 |
 | `--no-auto-book` | 只自動查詢；預設會自動選車、訂位 |
 | `--types LIST` | 逗號分隔：`3000,taroko,puyuma,tzechiang,chukuang,fuhsing`；預設全選 |
+| `--train-no LIST` | 只訂指定車次，多個用逗號分隔，例如 `152,156`；車次的出發時間仍須落在 `--start`～`--end` 之內。其他車次有票但指定車次沒有時，繼續查詢 |
 | `--no-allow-seat-change` | 不接受同班車中途換座；預設接受 |
 | `--passport` | 改用護照號碼欄位 |
 | `--captcha-ocr` | 使用 OpenRouter 辨識英數字圖片；預設關閉 |
@@ -204,7 +205,7 @@ python -m playwright install chromium
 python -m unittest discover -p 'test_*.py' -v
 ```
 
-測試使用本機頁面或假瀏覽器，不呼叫真實 LLM API，也不建立真實訂位。這個版本共 48 項測試，涵蓋跨平台檔案鎖與紀錄路徑、限流、驗證碼、防重複、員林→板橋路線、累計兩張上限及票種流程。
+測試使用本機頁面或假瀏覽器，不呼叫真實 LLM API，也不建立真實訂位。這個版本共 51 項測試，涵蓋跨平台檔案鎖與紀錄路徑、限流、驗證碼、防重複、員林→板橋路線、指定車次、累計兩張上限及票種流程。
 
 | 檔案 | 內容 |
 |---|---|
