@@ -15,6 +15,8 @@ class PollingTests(unittest.TestCase):
         self.assertFalse(matches_journey('2026/09/28 彰化 到 板橋 票數 X 1', '2026/09/28', '板橋'))
         self.assertFalse(matches_journey('2026/09/28 員林 到 臺北 票數 X 1', '2026/09/28', '板橋'))
         self.assertFalse(matches_journey('2026/09/28 員林 到 板橋 票數 X 10', '2026/09/28', '板橋'))
+        self.assertTrue(matches_journey('2026/09/28 彰化 到 斗六 票數 X 1', '2026/09/28', '斗六', '彰化'))
+        self.assertFalse(matches_journey('2026/09/28 員林 到 斗六 票數 X 1', '2026/09/28', '斗六', '彰化'))
 
     def test_target_limit_survives_restart_and_unresolved_orders_block(self):
         with tempfile.TemporaryDirectory() as temp:

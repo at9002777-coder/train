@@ -54,7 +54,7 @@ class FakeLocator:
         return []
     def inner_text(self):
         if self.page.stage == 'success': return f'訂票成功！ 訂票代碼 {1234566 + self.page.book_count}'
-        return f'2099/09/28 {app.ORIGIN[1]} 到 {self.page.destination} 票數 X 1 10:00 ~ 18:00 出發'
+        return f'2099/09/28 {self.page.origin} 到 {self.page.destination} 票數 X 1 10:00 ~ 18:00 出發'
     def click(self, **kwargs):
         if self.selector == '#queryForm input[type="submit"]':
             if self.page.scenario in ('captcha_query_modal', 'human_query_modal'):
@@ -84,6 +84,7 @@ class FakePage:
         self.checked = {}
         self.fields = {}
         self.destination = '板橋'
+        self.origin = '員林'
         self.requests = []
         self.query_count = 0
         self.book_count = 0
@@ -174,11 +175,12 @@ class FakePage:
 
 
 class WorkflowTests(unittest.TestCase):
-    def run_scenario(self, scenario, captcha=False, target=1, existing=0, destination='板橋', end='16:00', extra=()):
+    def run_scenario(self, scenario, captcha=False, target=1, existing=0, destination='板橋', end='16:00', extra=(), origin='員林'):
         with tempfile.TemporaryDirectory() as temp:
             directory, clock = Path(temp), [0.0]
             page = FakePage(clock, directory, scenario)
-            page.destination = app.DESTINATIONS[destination][1]
+            page.destination = app.STATIONS[destination][1]
+            page.origin = app.STATIONS[origin][1]
             page.expected_bookings = target - existing
             page.target_total = target
             for i in range(existing):
@@ -203,7 +205,7 @@ class WorkflowTests(unittest.TestCase):
                 return SimpleNamespace(start=lambda: target() if target.__name__ == 'recognize' else None)
             with patch.dict(sys.modules, {'playwright': ModuleType('playwright'), 'playwright.sync_api': module}), \
                  patch.dict(os.environ, {'XDG_STATE_HOME': temp}), \
-                 patch.object(sys, 'argv', ['tra_helper.py', '--date', '2099/09/28', '--target-tickets', str(target), '--destination', destination, '--end', end] + list(extra) + (['--captcha-ocr'] if captcha else [])), \
+                 patch.object(sys, 'argv', ['tra_helper.py', '--date', '2099/09/28', '--target-tickets', str(target), '--from', origin, '--destination', destination, '--end', end] + list(extra) + (['--captcha-ocr'] if captcha else [])), \
                  patch.object(app.getpass, 'getpass', return_value='offline-placeholder'), \
                  patch.object(app, 'single_instance', return_value=Mock()), \
                  patch.object(app, 'finish_unpaid_flow'), \
@@ -246,6 +248,19 @@ class WorkflowTests(unittest.TestCase):
 
     def test_invalid_train_no_is_rejected(self):
         with patch.object(sys, 'argv', ['tra_helper.py', '--date', '2099/09/28', '--train-no', '自強']), \
+             patch('sys.stderr'), self.assertRaises(SystemExit):
+            app.main()
+
+    def test_changhua_to_douliu_route_uses_both_station_codes(self):
+        requests, saved, _ = self.run_scenario('success', origin='彰化', destination='斗六')
+        self.assertEqual(saved['status'], 'booked')
+        self.assertEqual(self.last_page.fields['#startStation1'], '3360-彰化')
+        self.assertEqual(self.last_page.fields['#endStation1'], '3470-斗六')
+        self.assertEqual(saved['route'], '彰化→斗六')
+        self.assertTrue(all('-3360-3470' in name for name in self.last_filenames))
+
+    def test_same_origin_and_destination_is_rejected(self):
+        with patch.object(sys, 'argv', ['tra_helper.py', '--date', '2099/09/28', '--from', '彰化', '--to', '彰化']), \
              patch('sys.stderr'), self.assertRaises(SystemExit):
             app.main()
 

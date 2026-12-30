@@ -31,8 +31,11 @@ QUERY = ROOT + QUERY_PATH
 HOSTS = {'www.trc.com.tw', 'www.railway.gov.tw'}
 TYPES = {'3000': '11', 'taroko': '1', 'puyuma': '2',
          'tzechiang': '3', 'chukuang': '4', 'fuhsing': '5'}
-ORIGIN = ('3390', '員林')  # 台鐵現行站碼與官網車站名稱
-DESTINATIONS = {'板橋': ('1020', '板橋')}
+# 台鐵現行站碼與官網車站名稱；要新增車站，在這裡加一行即可。
+STATIONS = {'員林': ('3390', '員林'), '彰化': ('3360', '彰化'),
+            '板橋': ('1020', '板橋'), '斗六': ('3470', '斗六')}
+ORIGIN = STATIONS['員林']  # 預設出發站
+DESTINATIONS = STATIONS
 MAX_TICKETS = 2
 # Only inspect a visible error box, NEVER the whole page for no-seat phrases.
 ERROR_SELECTOR = '#errorDiv:visible, .info-error:visible, #alertInfo:visible, .search-trip-mag:visible'
@@ -117,10 +120,10 @@ def success_code(text):
     return match[1] if match else None
 
 
-def matches_journey(text, date, destination):
+def matches_journey(text, date, destination, origin=ORIGIN[1]):
     compact = re.sub(r'[^0-9A-Za-z/:\u4e00-\u9fff]', '', text).replace('臺', '台')
     destination = destination.replace('臺', '台')
-    return (any(v in compact for v in (f'{date}{ORIGIN[1]}到{destination}', f'{date}{ORIGIN[1]}{destination}'))
+    return (any(v in compact for v in (f'{date}{origin}到{destination}', f'{date}{origin}{destination}'))
             and bool(re.search(r'票數\s*[Xx×]\s*1(?!\d)', text)))
 
 
@@ -270,7 +273,8 @@ def main():
     ap.add_argument('--date', default='2026/09/28')
     ap.add_argument('--start', default='10:00')
     ap.add_argument('--end', default='16:00')
-    ap.add_argument('--destination', choices=DESTINATIONS, default='板橋', help=f'從{ORIGIN[1]}出發的目的地')
+    ap.add_argument('--from', dest='origin', choices=STATIONS, default='員林', help='出發站')
+    ap.add_argument('--to', '--destination', dest='destination', choices=STATIONS, default='板橋', help='抵達站')
     ap.add_argument('--allow-seat-change', action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument('--types', default=','.join(TYPES))
     ap.add_argument('--train-no', default='', help='只訂指定車次，多個用逗號分隔，例如 152,156；省略表示時段內任一班')
@@ -316,9 +320,12 @@ def main():
     deadline = datetime.combine(date, end, ZoneInfo('Asia/Taipei'))
     if datetime.now(ZoneInfo('Asia/Taipei')) >= deadline:
         ap.error('乘車時段已過期')
-    destination_code, destination_name = DESTINATIONS[args.destination]
-    route_name = f'{ORIGIN[1]}→{destination_name}'
-    booking_base = state_root() / (date.strftime('%Y%m%d') + f'-{ORIGIN[0]}-{destination_code}.json')
+    if args.origin == args.destination:
+        ap.error('出發站與抵達站不能相同')
+    origin_code, origin_name = STATIONS[args.origin]
+    destination_code, destination_name = STATIONS[args.destination]
+    route_name = f'{origin_name}→{destination_name}'
+    booking_base = state_root() / (date.strftime('%Y%m%d') + f'-{origin_code}-{destination_code}.json')
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as e:
@@ -618,7 +625,7 @@ def main():
             set_choice(page, '#tripType1')
             set_choice(page, '#passport' if args.passport else '#personlType')
             page.locator('#pid').fill(pid)
-            for selector, value in [('#startStation1', f'{ORIGIN[0]}-{ORIGIN[1]}'),
+            for selector, value in [('#startStation1', f'{origin_code}-{origin_name}'),
                                     ('#endStation1', f'{destination_code}-{destination_name}'),
                                     ('#rideDate1', args.date), ('#normalQty1', '1')]:
                 page.locator(selector).fill(value)
@@ -657,7 +664,7 @@ def main():
                 pause('已送過訂位，不再自動選車。', hard=True)
                 return
             body = page.locator('body').inner_text()
-            if not matches_journey(body, args.date, destination_name):
+            if not matches_journey(body, args.date, destination_name, origin_name):
                 pause('結果頁日期、站點或票數未通過核對，停止選車。')
                 return
             radios = page.locator('input[type="radio"][name="selectLoc[0]"]:visible')
